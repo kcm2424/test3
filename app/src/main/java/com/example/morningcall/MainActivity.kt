@@ -258,12 +258,13 @@ class MainActivity : Activity() {
             Store.setVacation(this, it); AlarmScheduler.rescheduleAll(this); render()
         })
 
-        val cals = SkipResolver.holidayCalendars(this)
+        // 같은 나라 캘린더(예: 구글 '대한민국의 휴일' + 삼성 '공휴일')는 한 줄로 합침
+        val cals = SkipResolver.holidayCalendars(this).distinctBy { it.group }
         if (cals.isNotEmpty()) {
             card.addView(label("휴일 캘린더 (켠 나라만 건너뜀)", 12f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
             cals.forEach { hc ->
                 card.addView(switchRow("${hc.flag}  ${hc.name}", hc.enabled) {
-                    Store.setHolidayOn(this, hc.key, it); AlarmScheduler.rescheduleAll(this); render()
+                    Store.setHolidayOn(this, hc.group, it); AlarmScheduler.rescheduleAll(this); render()
                 })
             }
         }

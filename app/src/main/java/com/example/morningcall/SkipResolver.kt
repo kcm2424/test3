@@ -29,7 +29,8 @@ object SkipResolver {
         val flag: String,
     )
 
-    data class HolCal(val id: Long, val key: String, val name: String, val flag: String, val enabled: Boolean)
+    /** group: 같은 나라 캘린더는 하나로 묶음(KR/JP). 구글·삼성 등 출처가 달라도 중복 없이 한 스위치 */
+    data class HolCal(val id: Long, val group: String, val name: String, val flag: String, val enabled: Boolean)
 
     private data class Entry(val reason: String, val kind: Kind, val flag: String)
     private data class Scan(
@@ -56,7 +57,8 @@ object SkipResolver {
                 else -> Row(d, e.reason, false, "", e.kind, e.flag)
             }
         }.toMutableList()
-        sc.others.forEach { (d, e) -> rows.add(Row(d, e.reason, true, "", Kind.OTHER, e.flag)) }
+        sc.others.distinctBy { (d, e) -> d to e.flag }
+            .forEach { (d, e) -> rows.add(Row(d, e.reason, true, "", Kind.OTHER, e.flag)) }
         return rows.sortedBy { it.date }
     }
 
@@ -88,9 +90,12 @@ object SkipResolver {
                 val kr = owner.startsWith("ko.south_korea") || name.contains("대한민국") ||
                     name.contains("south korea") || name.contains("한국")
                 val jp = owner.startsWith("ja.japanese") || name.contains("일본") || name.contains("japan")
-                val flag = if (kr) "🇰🇷" else if (jp) "🇯🇵" else "📅"
-                val key = owner.ifEmpty { "id:${it.getLong(0)}" }
-                out.add(HolCal(it.getLong(0), key, rawName, flag, Store.holidayOn(c, key, kr)))
+                val (group, flag, display) = when {
+                    kr -> Triple("KR", "🇰🇷", "대한민국 공휴일")
+                    jp -> Triple("JP", "🇯🇵", "일본 공휴일")
+                    else -> Triple(owner.ifEmpty { "id:${it.getLong(0)}" }, "📅", rawName)
+                }
+                out.add(HolCal(it.getLong(0), group, display, flag, Store.holidayOn(c, group, kr)))
             }
         }
         return out
