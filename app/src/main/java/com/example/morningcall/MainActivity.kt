@@ -7,36 +7,52 @@ import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.ToggleButton
+import android.widget.Toast
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class MainActivity : Activity() {
 
     private lateinit var root: LinearLayout
+    private var advancedOpen = false
     private val dayLabels = listOf("월", "화", "수", "목", "금", "토", "일")
     private val dateFmt = DateTimeFormatter.ofPattern("M/d(E)", Locale.KOREAN)
+
+    private companion object {
+        val BG = Color.parseColor("#F3F4F6")
+        val INK = Color.parseColor("#111827")
+        val MUTED = Color.parseColor("#6B7280")
+        val BLUE = Color.parseColor("#2563EB")
+        val C_RING = Color.parseColor("#DCFCE7")
+        val C_WORK = Color.parseColor("#86EFAC")
+        val C_HOLI = Color.parseColor("#FECACA")
+        val C_VAC = Color.parseColor("#FDE68A")
+        val C_OFF = Color.parseColor("#E5E7EB")
+    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(40))
+            setPadding(dp(14), dp(18), dp(14), dp(40))
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        setContentView(ScrollView(this).apply { setBackgroundColor(BG); addView(root) })
         requestNeededPermissions()
     }
 
@@ -69,152 +85,258 @@ class MainActivity : Activity() {
         }
     }
 
+    // ───────────────────────── 화면 ─────────────────────────
+
     private fun render() {
         root.removeAllViews()
-        root.addView(text("☀ 모닝콜", 28f, bold = true))
-        root.addView(text("공휴일·휴가(구글 캘린더 기준)에는 울리지 않습니다", 14f, Color.GRAY))
-
-        // ── 알람 목록
         val alarms = Store.alarms(this)
-        alarms.forEach { root.addView(alarmRow(it)) }
-        root.addView(Button(this).apply {
-            text = "+ 알람 추가"
-            setOnClickListener {
-                TimePickerDialog(this@MainActivity, { _, h, m ->
-                    val list = Store.alarms(this@MainActivity) + Alarm(Store.nextId(this@MainActivity), h, m)
-                    Store.saveAlarms(this@MainActivity, list)
-                    AlarmScheduler.rescheduleAll(this@MainActivity)
-                    render()
-                }, 7, 0, true).show()
-            }
-        })
 
-        // ── 건너뛰기 설정
-        root.addView(text("건너뛰기 설정", 20f, bold = true).also { pad(it, top = 32) })
+        root.addView(header(alarms))
+
         if (!SkipResolver.hasPermission(this)) {
-            root.addView(text("⚠ 캘린더 권한이 없어 건너뛰기가 동작하지 않습니다", 14f, Color.RED))
-            root.addView(Button(this).apply {
-                text = "캘린더 권한 허용"
-                setOnClickListener { requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 1) }
+            root.addView(card().apply {
+                addView(label("🔒 캘린더 권한이 필요해요", 16f, Color.RED, bold = true))
+                addView(pill("허용하기", BLUE) {
+                    requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 1)
+                })
             })
         }
-        val s = Store.settings(this)
-        root.addView(switch("공휴일에는 울리지 않기 (휴일 캘린더)", s.holidays) {
-            Store.setHolidays(this, it); AlarmScheduler.rescheduleAll(this); render()
-        })
-        root.addView(switch("휴가 일정에는 울리지 않기 (제목 키워드)", s.vacation) {
-            Store.setVacation(this, it); AlarmScheduler.rescheduleAll(this); render()
-        })
-        val kw = EditText(this).apply { setText(Store.keywordsRaw(this@MainActivity)); textSize = 14f }
-        root.addView(text("휴가·부재 키워드 (쉼표 구분, 대소문자 무시)", 12f, Color.GRAY))
-        root.addView(kw)
-        val wk = EditText(this).apply { setText(Store.workKeywordsRaw(this@MainActivity)); textSize = 14f }
-        root.addView(text("공휴일에도 울릴 '출근' 키워드 (이 단어가 제목에 든 일정이 있는 날은 울림)", 12f, Color.GRAY))
-        root.addView(wk)
-        root.addView(Button(this).apply {
-            text = "키워드 저장"
-            setOnClickListener {
-                Store.setKeywords(this@MainActivity, kw.text.toString())
-                Store.setWorkKeywords(this@MainActivity, wk.text.toString())
-                AlarmScheduler.rescheduleAll(this@MainActivity); render()
-            }
-        })
 
-        // ── 건너뛸 날짜 미리보기
-        root.addView(text("앞으로 30일 중 건너뛰는 날", 20f, bold = true).also { pad(it, top = 32) })
-        val today = LocalDate.now()
-        val rows = SkipResolver.preview(this, today, today.plusDays(30))
-        if (rows.isEmpty()) {
-            root.addView(text("없음 (또는 캘린더에 해당 일정이 아직 동기화되지 않음)", 14f, Color.GRAY))
-        } else {
-            root.addView(text("줄을 누르면 '꼭 울림'↔'건너뜀'을 직접 바꿀 수 있어요", 12f, Color.GRAY))
-            rows.forEach { r ->
-                val label = if (r.rings) "🔔 울림(${r.why})" else "🔕 건너뜀"
-                root.addView(text("${r.date.format(dateFmt)}  ${r.reason}  →  $label", 15f,
-                    if (r.rings) Color.parseColor("#047857") else Color.BLACK).apply {
-                    setPadding(0, dp(8), 0, dp(8))
-                    setOnClickListener {
-                        Store.toggleForce(this@MainActivity, r.date)
-                        AlarmScheduler.rescheduleAll(this@MainActivity); render()
-                    }
-                })
+        root.addView(calendarCard(alarms))
+        alarms.forEach { root.addView(alarmCard(it)) }
+        root.addView(pill("＋  ⏰  알람 추가", BLUE) {
+            TimePickerDialog(this, { _, h, m ->
+                Store.saveAlarms(this, Store.alarms(this) + Alarm(Store.nextId(this), h, m))
+                AlarmScheduler.rescheduleAll(this); render()
+            }, 7, 0, true).show()
+        }.also { (it.layoutParams as LinearLayout.LayoutParams).topMargin = dp(10) })
+
+        root.addView(settingsCard())
+    }
+
+    private fun header(alarms: List<Alarm>): View {
+        val next = alarms.filter { it.enabled }
+            .mapNotNull { AlarmScheduler.nextTrigger(this, it) }.minOrNull()
+        return card(INK).apply {
+            gravity = Gravity.CENTER
+            addView(label("☀️", 44f))
+            if (next != null) {
+                addView(label(timeText(next.hour, next.minute), 40f, Color.WHITE, bold = true))
+                addView(label(next.format(dateFmt), 16f, Color.parseColor("#9CA3AF")))
+            } else {
+                addView(label("😴", 32f))
             }
         }
     }
 
-    private fun alarmRow(a: Alarm): LinearLayout {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(16), 0, dp(8))
-        }
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val time = text(fmt(a), 36f, bold = true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                TimePickerDialog(this@MainActivity, { _, h, m ->
-                    a.hour = h; a.minute = m; save(a)
-                }, a.hour, a.minute, true).show()
+    /** 앞으로 5주 달력: 아이콘만 보고 어느 날 울리는지 확인 */
+    private fun calendarCard(alarms: List<Alarm>): View {
+        val today = LocalDate.now()
+        val start = today.minusDays((today.dayOfWeek.value - 1).toLong())
+        val rows = SkipResolver.preview(this, start, start.plusDays(34))
+        val active = alarms.filter { it.enabled }
+
+        val card = card()
+        val head = LinearLayout(this)
+        dayLabels.forEach { head.addView(label(it, 12f, MUTED).apply { gravity = Gravity.CENTER; weighted() }) }
+        card.addView(head)
+
+        for (w in 0 until 5) {
+            val line = LinearLayout(this)
+            for (i in 0 until 7) {
+                val d = start.plusDays((w * 7 + i).toLong())
+                line.addView(dayCell(d, d == today, d < today, active.any { it.runsOn(d.dayOfWeek) },
+                    rows.filter { it.date == d }))
             }
+            card.addView(line)
         }
-        top.addView(time)
+        card.addView(label("⏰울림  🇰🇷휴일  🌴휴가  💼출근  💤쉬는 요일", 12f, MUTED).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0)
+        })
+        card.addView(label("🇰🇷·🌴·💼 칸을 누르면 울림 ↔ 건너뜀", 11f, MUTED).apply { gravity = Gravity.CENTER })
+        return card
+    }
+
+    private fun dayCell(
+        d: LocalDate, isToday: Boolean, past: Boolean, alarmDay: Boolean, rows: List<SkipResolver.Row>,
+    ): View {
+        val skip = rows.firstOrNull { !it.rings && it.kind == SkipResolver.Kind.VACATION }
+            ?: rows.firstOrNull { !it.rings }
+        val forced = rows.firstOrNull { it.rings && it.kind != SkipResolver.Kind.OTHER }
+        val other = rows.firstOrNull { it.kind == SkipResolver.Kind.OTHER }
+
+        val (icon, bg) = when {
+            skip != null -> skip.flag to (if (skip.kind == SkipResolver.Kind.VACATION) C_VAC else C_HOLI)
+            !alarmDay -> (other?.flag ?: "💤") to C_OFF
+            forced != null -> "💼" to C_WORK
+            other != null -> other.flag to C_RING   // 꺼 둔 나라의 휴일: 참고 표시만, 알람은 울림
+            else -> "⏰" to C_RING
+        }
+
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat(); setColor(bg)
+                if (isToday) setStroke(dp(2), BLUE)
+            }
+            alpha = if (past) 0.35f else 1f
+        }
+        cell.addView(label("${d.dayOfMonth}", 11f, INK).apply { gravity = Gravity.CENTER })
+        cell.addView(label(icon, 20f).apply { gravity = Gravity.CENTER })
+
+        val info = rows.firstOrNull { it.kind != SkipResolver.Kind.OTHER && !it.rings } ?: rows.firstOrNull()
+        cell.setOnClickListener {
+            if (info == null) return@setOnClickListener
+            val changeable = info.kind != SkipResolver.Kind.OTHER
+            if (changeable) {
+                Store.toggleForce(this, d)
+                AlarmScheduler.rescheduleAll(this)
+            }
+            val state = when {
+                info.kind == SkipResolver.Kind.OTHER -> "참고(울림)"
+                info.rings -> "→ 건너뜀으로 바꿨어요"   // 방금 누른 결과가 아니라 직전 상태 기준
+                else -> "→ 울림으로 바꿨어요"
+            }
+            Toast.makeText(this, "${d.format(dateFmt)} ${info.reason}\n$state", Toast.LENGTH_SHORT).show()
+            if (changeable) render()
+        }
+        return cell
+    }
+
+    private fun alarmCard(a: Alarm): View {
+        val card = card()
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        top.addView(label(timeText(a.hour, a.minute), 34f, if (a.enabled) INK else MUTED, bold = true).apply {
+            weighted()
+            setOnClickListener {
+                TimePickerDialog(this@MainActivity, { _, h, m -> a.hour = h; a.minute = m; save(a) },
+                    a.hour, a.minute, true).show()
+            }
+        })
         top.addView(Switch(this).apply {
             isChecked = a.enabled
             setOnCheckedChangeListener { _, v -> a.enabled = v; save(a) }
         })
-        top.addView(Button(this).apply {
-            text = "삭제"
+        top.addView(label("🗑", 24f).apply {
+            setPadding(dp(16), dp(4), dp(4), dp(4))
             setOnClickListener {
                 AlarmScheduler.cancel(this@MainActivity, a.id)
                 Store.saveAlarms(this@MainActivity, Store.alarms(this@MainActivity).filter { it.id != a.id })
                 render()
             }
         })
-        box.addView(top)
+        card.addView(top)
 
-        val days = LinearLayout(this)
-        dayLabels.forEachIndexed { idx, label ->
-            days.addView(ToggleButton(this).apply {
-                textOn = label; textOff = label; text = label
-                isChecked = (a.daysMask and (1 shl idx)) != 0
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setOnCheckedChangeListener { _, v ->
-                    a.daysMask = if (v) a.daysMask or (1 shl idx) else a.daysMask and (1 shl idx).inv()
-                    save(a, rerender = false)
+        val days = LinearLayout(this).apply { setPadding(0, dp(8), 0, 0) }
+        dayLabels.forEachIndexed { idx, name ->
+            val on = (a.daysMask and (1 shl idx)) != 0
+            days.addView(label(name, 14f, if (on) Color.WHITE else MUTED, bold = on).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(if (on) BLUE else C_OFF)
+                }
+                setOnClickListener {
+                    a.daysMask = if (on) a.daysMask and (1 shl idx).inv() else a.daysMask or (1 shl idx)
+                    save(a)
                 }
             })
         }
-        box.addView(days)
-
-        val next = if (a.enabled) AlarmScheduler.nextTrigger(this, a) else null
-        box.addView(text(
-            if (next != null) "다음 알람: ${next.format(DateTimeFormatter.ofPattern("M/d(E) HH:mm", Locale.KOREAN))}"
-            else if (a.enabled) "예정된 알람 없음 (요일을 선택하세요)" else "꺼짐",
-            13f, Color.GRAY,
-        ))
-        return box
+        card.addView(days)
+        return card
     }
 
-    private fun save(a: Alarm, rerender: Boolean = true) {
-        Store.saveAlarms(this, Store.alarms(this).map { if (it.id == a.id) a else it })
-        AlarmScheduler.rescheduleAll(this)
-        if (rerender) render()
-    }
+    private fun settingsCard(): View {
+        val s = Store.settings(this)
+        val card = card()
+        card.addView(switchRow("🇰🇷  공휴일엔 쉬기", s.holidays) {
+            Store.setHolidays(this, it); AlarmScheduler.rescheduleAll(this); render()
+        })
+        card.addView(switchRow("🌴  휴가·부재엔 쉬기", s.vacation) {
+            Store.setVacation(this, it); AlarmScheduler.rescheduleAll(this); render()
+        })
 
-    private fun fmt(a: Alarm) =
-        "%s %d:%02d".format(if (a.hour < 12) "오전" else "오후", if (a.hour % 12 == 0) 12 else a.hour % 12, a.minute)
-
-    private fun text(t: String, size: Float, color: Int = Color.BLACK, bold: Boolean = false) =
-        TextView(this).apply {
-            text = t; textSize = size; setTextColor(color)
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        val cals = SkipResolver.holidayCalendars(this)
+        if (cals.isNotEmpty()) {
+            card.addView(label("휴일 캘린더 (켠 나라만 건너뜀)", 12f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
+            cals.forEach { hc ->
+                card.addView(switchRow("${hc.flag}  ${hc.name}", hc.enabled) {
+                    Store.setHolidayOn(this, hc.key, it); AlarmScheduler.rescheduleAll(this); render()
+                })
+            }
         }
 
-    private fun switch(label: String, on: Boolean, onChange: (Boolean) -> Unit) =
+        card.addView(label(if (advancedOpen) "⚙️ 고급 설정 ▲" else "⚙️ 고급 설정 ▼", 14f, BLUE).apply {
+            setPadding(0, dp(14), 0, dp(4))
+            setOnClickListener { advancedOpen = !advancedOpen; render() }
+        })
+        if (advancedOpen) {
+            val kw = EditText(this).apply { setText(Store.keywordsRaw(this@MainActivity)); textSize = 14f }
+            val wk = EditText(this).apply { setText(Store.workKeywordsRaw(this@MainActivity)); textSize = 14f }
+            card.addView(label("🌴 휴가·부재 키워드 (쉼표 구분)", 12f, MUTED))
+            card.addView(kw)
+            card.addView(label("💼 출근 키워드 (공휴일에도 울림)", 12f, MUTED).apply { setPadding(0, dp(8), 0, 0) })
+            card.addView(wk)
+            card.addView(pill("저장", BLUE) {
+                Store.setKeywords(this, kw.text.toString())
+                Store.setWorkKeywords(this, wk.text.toString())
+                AlarmScheduler.rescheduleAll(this); render()
+            })
+        }
+        return card
+    }
+
+    // ───────────────────────── 헬퍼 ─────────────────────────
+
+    private fun save(a: Alarm) {
+        Store.saveAlarms(this, Store.alarms(this).map { if (it.id == a.id) a else it })
+        AlarmScheduler.rescheduleAll(this)
+        render()
+    }
+
+    private fun timeText(h: Int, m: Int) =
+        "%s %d:%02d".format(if (h < 12) "오전" else "오후", if (h % 12 == 0) 12 else h % 12, m)
+
+    private fun timeText(z: ZonedDateTime) = timeText(z.hour, z.minute)
+
+    private fun label(t: String, size: Float, color: Int = INK, bold: Boolean = false) =
+        TextView(this).apply {
+            text = t; textSize = size; setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
+
+    private fun View.weighted() {
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    }
+
+    private fun card(color: Int = Color.WHITE) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(color) }
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(10) }
+    }
+
+    private fun pill(text: String, color: Int, onClick: () -> Unit) =
+        label(text, 17f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(14))
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(color) }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun switchRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) =
         Switch(this).apply {
-            text = label; isChecked = on
+            this.text = text; textSize = 16f; isChecked = on
+            setPadding(0, dp(8), 0, dp(8))
             setOnCheckedChangeListener { _, v -> onChange(v) }
         }
 
-    private fun pad(v: TextView, top: Int) = v.setPadding(0, dp(top), 0, dp(8))
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 }

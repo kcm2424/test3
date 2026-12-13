@@ -81,6 +81,25 @@ object Store {
         p(c).edit().putStringSet("force_dates", cur).apply()
     }
 
+    /** 휴일 캘린더별 사용 여부. 지정한 적 없으면 기본값(한국만 켬) */
+    fun holidayOn(c: Context, key: String, default: Boolean): Boolean {
+        val sp = p(c)
+        return when {
+            key in (sp.getStringSet("hol_on", emptySet()) ?: emptySet()) -> true
+            key in (sp.getStringSet("hol_off", emptySet()) ?: emptySet()) -> false
+            else -> default
+        }
+    }
+
+    fun setHolidayOn(c: Context, key: String, on: Boolean) {
+        val sp = p(c)
+        val onSet = (sp.getStringSet("hol_on", emptySet()) ?: emptySet()).toMutableSet()
+        val offSet = (sp.getStringSet("hol_off", emptySet()) ?: emptySet()).toMutableSet()
+        onSet.remove(key); offSet.remove(key)
+        (if (on) onSet else offSet).add(key)
+        sp.edit().putStringSet("hol_on", onSet).putStringSet("hol_off", offSet).apply()
+    }
+
     fun setHolidays(c: Context, v: Boolean) = p(c).edit().putBoolean("skip_holidays", v).apply()
     fun setVacation(c: Context, v: Boolean) = p(c).edit().putBoolean("skip_vacation", v).apply()
     fun setKeywords(c: Context, raw: String) = p(c).edit().putString("keywords", raw).apply()
