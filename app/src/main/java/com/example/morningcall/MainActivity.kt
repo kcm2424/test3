@@ -106,12 +106,16 @@ class MainActivity : Activity() {
             Store.setVacation(this, it); AlarmScheduler.rescheduleAll(this); render()
         })
         val kw = EditText(this).apply { setText(Store.keywordsRaw(this@MainActivity)); textSize = 14f }
-        root.addView(text("휴가 키워드 (쉼표 구분, 대소문자 무시)", 12f, Color.GRAY))
+        root.addView(text("휴가·부재 키워드 (쉼표 구분, 대소문자 무시)", 12f, Color.GRAY))
         root.addView(kw)
+        val wk = EditText(this).apply { setText(Store.workKeywordsRaw(this@MainActivity)); textSize = 14f }
+        root.addView(text("공휴일에도 울릴 '출근' 키워드 (이 단어가 제목에 든 일정이 있는 날은 울림)", 12f, Color.GRAY))
+        root.addView(wk)
         root.addView(Button(this).apply {
             text = "키워드 저장"
             setOnClickListener {
                 Store.setKeywords(this@MainActivity, kw.text.toString())
+                Store.setWorkKeywords(this@MainActivity, wk.text.toString())
                 AlarmScheduler.rescheduleAll(this@MainActivity); render()
             }
         })
@@ -119,11 +123,22 @@ class MainActivity : Activity() {
         // ── 건너뛸 날짜 미리보기
         root.addView(text("앞으로 30일 중 건너뛰는 날", 20f, bold = true).also { pad(it, top = 32) })
         val today = LocalDate.now()
-        val skips = SkipResolver.load(this, today, today.plusDays(30))
-        if (skips.isEmpty()) {
+        val rows = SkipResolver.preview(this, today, today.plusDays(30))
+        if (rows.isEmpty()) {
             root.addView(text("없음 (또는 캘린더에 해당 일정이 아직 동기화되지 않음)", 14f, Color.GRAY))
         } else {
-            skips.forEach { (d, why) -> root.addView(text("${d.format(dateFmt)}  $why", 15f)) }
+            root.addView(text("줄을 누르면 '꼭 울림'↔'건너뜀'을 직접 바꿀 수 있어요", 12f, Color.GRAY))
+            rows.forEach { r ->
+                val label = if (r.rings) "🔔 울림(${r.why})" else "🔕 건너뜀"
+                root.addView(text("${r.date.format(dateFmt)}  ${r.reason}  →  $label", 15f,
+                    if (r.rings) Color.parseColor("#047857") else Color.BLACK).apply {
+                    setPadding(0, dp(8), 0, dp(8))
+                    setOnClickListener {
+                        Store.toggleForce(this@MainActivity, r.date)
+                        AlarmScheduler.rescheduleAll(this@MainActivity); render()
+                    }
+                })
+            }
         }
     }
 

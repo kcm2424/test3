@@ -13,21 +13,43 @@ import java.time.ZoneOffset
  * 기기에 동기화된 구글 캘린더(CalendarContract)를 읽어 "알람을 울리지 않을 날짜"를 계산한다.
  * - OAuth/네트워크 불필요, 오프라인에서도 동작.
  * - 공휴일: 구글 '대한민국의 휴일' 같은 휴일 캘린더의 종일 일정
- * - 휴가: 내 캘린더의 일정 중 제목에 키워드(휴가·연차 등)가 있는 종일/하루 이상 일정
+ * - 휴가: 제목에 키워드(휴가·연차·부재 등)가 있는 종일 일정 또는 4시간 이상 일정(구글 '부재중')
+ * - 출근 예외: 공휴일이라도 '출근' 키워드 일정이 있거나 앱에서 직접 지정한 날은 울림
  */
 object SkipResolver {
 
     fun hasPermission(c: Context) =
         c.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-    /** from..to(포함) 범위에서 건너뛸 날짜 → 사유 */
-    fun load(c: Context, from: LocalDate, to: LocalDate): Map<LocalDate, String> {
+    private data class Entry(val reason: String, val holiday: Boolean)
+
+    data class Row(val date: LocalDate, val reason: String, val rings: Boolean, val why: String)
+
+    /** from..to(포함) 범위에서 건너뛸 날짜 → 사유 (울림 강제 처리 반영됨) */
+    fun load(c: Context, from: LocalDate, to: LocalDate): Map<LocalDate, String> =
+        preview(c, from, to).filter { !it.rings }.associate { it.date to it.reason }
+
+    /** 건너뛸 후보 날짜 전체. rings=true면 공휴일이지만 출근일이라 울림 */
+    fun preview(c: Context, from: LocalDate, to: LocalDate): List<Row> {
+        val (skips, workDays) = scan(c, from, to)
+        val manual = Store.forceDates(c)
+        return skips.toSortedMap().map { (d, e) ->
+            when {
+                d in manual -> Row(d, e.reason, true, "직접 지정")
+                e.holiday && d in workDays -> Row(d, e.reason, true, "출근 일정")
+                else -> Row(d, e.reason, false, "")
+            }
+        }
+    }
+
+    private fun scan(c: Context, from: LocalDate, to: LocalDate): Pair<Map<LocalDate, Entry>, Set<LocalDate>> {
         val s = Store.settings(c)
-        if (!hasPermission(c) || !(s.holidays || s.vacation)) return emptyMap()
+        if (!hasPermission(c) || !(s.holidays || s.vacation)) return emptyMap<LocalDate, Entry>() to emptySet()
 
         val zone = ZoneId.systemDefault()
         val holidayCals = holidayCalendarIds(c)
-        val result = linkedMapOf<LocalDate, String>()
+        val skips = linkedMapOf<LocalDate, Entry>()
+        val workDays = mutableSetOf<LocalDate>()
 
         val qBegin = from.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val qEnd = to.plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -49,7 +71,7 @@ object SkipResolver {
                 uri, projection, "${CalendarContract.Instances.VISIBLE}=1", null,
                 "${CalendarContract.Instances.BEGIN} ASC",
             )
-        } catch (e: Exception) { null } ?: return emptyMap()
+        } catch (e: Exception) { null } ?: return emptyMap<LocalDate, Entry>() to emptySet()
 
         cursor.use {
             while (it.moveToNext()) {
@@ -59,25 +81,35 @@ object SkipResolver {
                 val begin = it.getLong(3)
                 val end = it.getLong(4)
                 val allDay = it.getInt(5) == 1
+                val t = title.lowercase()
+                val label = title.ifBlank { "(제목 없음)" }
 
-                val reasonPrefix: String
                 if (calId in holidayCals) {
-                    if (!s.holidays || !allDay || isObservanceOnly(desc)) continue
-                    reasonPrefix = "공휴일"
-                } else {
-                    if (!s.vacation) continue
-                    val t = title.lowercase()
-                    if (s.keywords.none { k -> t.contains(k) }) continue
-                    reasonPrefix = "휴가"
+                    if (s.holidays && allDay && !isObservanceOnly(desc)) {
+                        for (d in touchedDates(begin, end, true, zone)) {
+                            if (d in from..to) skips.putIfAbsent(d, Entry("공휴일: $label", true))
+                        }
+                    }
+                    continue
                 }
 
-                for (d in coveredDates(begin, end, allDay, zone)) {
-                    if (d < from || d > to) continue
-                    result.putIfAbsent(d, "$reasonPrefix: ${title.ifBlank { "(제목 없음)" }}")
+                // 공휴일이어도 출근하는 날 표시 (내 캘린더의 '출근' 등 일정)
+                if (s.workKeywords.any { k -> t.contains(k) }) {
+                    touchedDates(begin, end, allDay, zone).filterTo(workDays) { d -> d in from..to }
+                }
+
+                // 휴가/부재: 종일 일정, 또는 4시간 이상 시간 지정 일정(구글 '부재중' 포함)
+                if (s.vacation && s.keywords.any { k -> t.contains(k) }) {
+                    val longEnough = allDay || (end - begin) >= 4 * 3_600_000L
+                    if (longEnough) {
+                        for (d in touchedDates(begin, end, allDay, zone)) {
+                            if (d in from..to) skips[d] = Entry("휴가: $label", false) // 휴가가 공휴일 표기보다 우선
+                        }
+                    }
                 }
             }
         }
-        return result
+        return skips to workDays
     }
 
     /** 구글 휴일 캘린더의 '기념일(observance)'은 쉬는 날이 아니므로 제외 */
@@ -88,22 +120,18 @@ object SkipResolver {
         return observance && !publicHoliday
     }
 
-    /** 이벤트가 '하루 전체'를 덮는 로컬 날짜들. 종일 일정은 UTC 자정 기준으로 저장됨 */
-    private fun coveredDates(begin: Long, end: Long, allDay: Boolean, zone: ZoneId): List<LocalDate> {
+    /** 일정이 걸쳐 있는 로컬 날짜들. 종일 일정은 UTC 자정 기준으로 저장됨 */
+    private fun touchedDates(begin: Long, end: Long, allDay: Boolean, zone: ZoneId): List<LocalDate> {
         val out = mutableListOf<LocalDate>()
         if (allDay) {
             var d = java.time.Instant.ofEpochMilli(begin).atZone(ZoneOffset.UTC).toLocalDate()
             val last = java.time.Instant.ofEpochMilli(end).atZone(ZoneOffset.UTC).toLocalDate() // exclusive
             while (d < last) { out.add(d); d = d.plusDays(1) }
+            if (out.isEmpty()) out.add(d)
         } else {
             var d = java.time.Instant.ofEpochMilli(begin).atZone(zone).toLocalDate()
-            val lastDay = java.time.Instant.ofEpochMilli(end).atZone(zone).toLocalDate()
-            while (d <= lastDay) {
-                val ds = d.atStartOfDay(zone).toInstant().toEpochMilli()
-                val de = d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                if (begin <= ds && end >= de) out.add(d)
-                d = d.plusDays(1)
-            }
+            val lastDay = java.time.Instant.ofEpochMilli(maxOf(begin, end - 1)).atZone(zone).toLocalDate()
+            while (d <= lastDay) { out.add(d); d = d.plusDays(1) }
         }
         return out
     }

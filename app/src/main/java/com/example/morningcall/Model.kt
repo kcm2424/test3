@@ -32,11 +32,14 @@ data class SkipSettings(
     val holidays: Boolean,
     val vacation: Boolean,
     val keywords: List<String>,
+    val workKeywords: List<String>,
 )
 
 object Store {
     const val DEFAULT_KEYWORDS =
-        "휴가,연차,휴무,쉬는 날,대체휴일,vacation,day off,pto,ooo,out of office"
+        "휴가,연차,휴무,쉬는 날,대체휴일,부재,vacation,day off,pto,ooo,out of office"
+    /** 공휴일이어도 이 단어가 제목에 있는 일정이 그날 있으면 알람을 울린다 */
+    const val DEFAULT_WORK_KEYWORDS = "출근,특근,정상근무,workday"
 
     private fun p(c: Context) = c.getSharedPreferences("morningcall", Context.MODE_PRIVATE)
 
@@ -59,10 +62,24 @@ object Store {
             sp.getBoolean("skip_holidays", true),
             sp.getBoolean("skip_vacation", true),
             parseKeywords(sp.getString("keywords", DEFAULT_KEYWORDS)!!),
+            parseKeywords(sp.getString("work_keywords", DEFAULT_WORK_KEYWORDS)!!),
         )
     }
 
     fun keywordsRaw(c: Context): String = p(c).getString("keywords", DEFAULT_KEYWORDS)!!
+
+    fun workKeywordsRaw(c: Context): String = p(c).getString("work_keywords", DEFAULT_WORK_KEYWORDS)!!
+    fun setWorkKeywords(c: Context, raw: String) = p(c).edit().putString("work_keywords", raw).apply()
+
+    /** 수동으로 "이 날은 꼭 울림"으로 지정한 날짜 */
+    fun forceDates(c: Context): Set<java.time.LocalDate> =
+        (p(c).getStringSet("force_dates", emptySet()) ?: emptySet()).map { java.time.LocalDate.parse(it) }.toSet()
+
+    fun toggleForce(c: Context, d: java.time.LocalDate) {
+        val cur = (p(c).getStringSet("force_dates", emptySet()) ?: emptySet()).toMutableSet()
+        if (!cur.add(d.toString())) cur.remove(d.toString())
+        p(c).edit().putStringSet("force_dates", cur).apply()
+    }
 
     fun setHolidays(c: Context, v: Boolean) = p(c).edit().putBoolean("skip_holidays", v).apply()
     fun setVacation(c: Context, v: Boolean) = p(c).edit().putBoolean("skip_vacation", v).apply()
