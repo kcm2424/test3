@@ -105,8 +105,8 @@ class MainActivity : Activity() {
         }
 
         root.addView(calendarCard(alarms))
-        alarms.forEach { root.addView(alarmCard(it)) }
-        root.addView(pill("＋  ⏰  알람 추가", BLUE) {
+        alarms.filter { !it.dateOnly() }.forEach { root.addView(alarmCard(it)) }
+        root.addView(pill("＋  ⏰  매주 반복 알람 추가", BLUE) {
             TimePickerDialog(this, { _, h, m ->
                 Store.saveAlarms(this, Store.alarms(this) + Alarm(Store.nextId(this), h, m))
                 AlarmScheduler.rescheduleAll(this); render()
@@ -131,7 +131,10 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 앞으로 5주 달력: 아이콘만 보고 어느 날 울리는지 확인 */
+    /** 날짜만 지정한 1회성 알람(요일 없음) */
+    private fun Alarm.dateOnly() = daysMask == 0 && dates.isNotEmpty()
+
+    /** 앞으로 5주 달력: 칸을 눌러 그날 알람 시간 지정, 길게 눌러 울림↔건너뜀 */
     private fun calendarCard(alarms: List<Alarm>): View {
         val today = LocalDate.now()
         val start = today.minusDays((today.dayOfWeek.value - 1).toLong())
@@ -148,28 +151,49 @@ class MainActivity : Activity() {
             for (i in 0 until 7) {
                 val d = start.plusDays((w * 7 + i).toLong())
                 line.addView(dayCell(d, d == today, d < today, active.any { it.runsOn(d.dayOfWeek) },
-                    active.any { it.pinned(d) }, rows.filter { it.date == d }))
+                    alarms.firstOrNull { it.pinned(d) }, rows.filter { it.date == d }))
             }
             card.addView(line)
         }
-        card.addView(label("⏰울림  📌특정일  🇰🇷휴일  🌴휴가  💼출근  💤쉼", 12f, MUTED).apply {
+        card.addView(label("⏰울림  📌지정  🇰🇷휴일  🌴휴가  💼출근  💤쉼", 12f, MUTED).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0)
         })
-        card.addView(label("🇰🇷·🌴·💼 칸을 누르면 울림 ↔ 건너뜀", 11f, MUTED).apply { gravity = Gravity.CENTER })
+        card.addView(label("👆 누르기: 그날 알람 시간  ·  ✋ 길게: 울림↔건너뜀", 11f, MUTED).apply {
+            gravity = Gravity.CENTER
+        })
+
+        // 5주 밖까지 포함한 지정 알람 목록
+        val pins = alarms.filter { it.dateOnly() }
+            .flatMap { a -> a.dates.filter { !it.isBefore(today) }.map { d -> d to a } }
+            .sortedBy { it.first }
+        if (pins.isNotEmpty()) {
+            val scroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false; setPadding(0, dp(10), 0, 0)
+            }
+            val chips = LinearLayout(this)
+            pins.forEach { (d, a) ->
+                chips.addView(chip("📌 ${d.format(dateFmt)} ${timeText(a.hour, a.minute)} ✕", C_WORK, INK) {
+                    removePin(a, d)
+                })
+            }
+            scroll.addView(chips)
+            card.addView(scroll)
+        }
         return card
     }
 
     private fun dayCell(
-        d: LocalDate, isToday: Boolean, past: Boolean, alarmDay: Boolean, pinned: Boolean,
+        d: LocalDate, isToday: Boolean, past: Boolean, alarmDay: Boolean, pin: Alarm?,
         rows: List<SkipResolver.Row>,
     ): View {
         val skip = rows.firstOrNull { !it.rings && it.kind == SkipResolver.Kind.VACATION }
             ?: rows.firstOrNull { !it.rings }
         val forced = rows.firstOrNull { it.rings && it.kind != SkipResolver.Kind.OTHER }
         val other = rows.firstOrNull { it.kind == SkipResolver.Kind.OTHER }
+        val pinOn = pin != null && pin.enabled
 
         val (icon, bg) = when {
-            pinned -> "📌" to C_WORK          // 특정일 지정: 무조건 울림
+            pinOn -> "📌" to C_WORK          // 날짜 지정: 무조건 울림
             skip != null -> skip.flag to (if (skip.kind == SkipResolver.Kind.VACATION) C_VAC else C_HOLI)
             !alarmDay -> (other?.flag ?: "💤") to C_OFF
             forced != null -> "💼" to C_WORK
@@ -180,7 +204,7 @@ class MainActivity : Activity() {
         val cell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(62), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat(); setColor(bg)
                 if (isToday) setStroke(dp(2), BLUE)
@@ -188,29 +212,64 @@ class MainActivity : Activity() {
             alpha = if (past) 0.35f else 1f
         }
         cell.addView(label("${d.dayOfMonth}", 11f, INK).apply { gravity = Gravity.CENTER })
-        cell.addView(label(icon, 20f).apply { gravity = Gravity.CENTER })
+        cell.addView(label(icon, if (pinOn) 15f else 20f).apply { gravity = Gravity.CENTER })
+        if (pinOn) {
+            cell.addView(label("%d:%02d".format(pin!!.hour, pin.minute), 10f, INK, bold = true).apply {
+                gravity = Gravity.CENTER
+            })
+        }
+        if (past) return cell
 
-        val info = rows.firstOrNull { it.kind != SkipResolver.Kind.OTHER && !it.rings } ?: rows.firstOrNull()
+        // 누르기: 그날 알람 시간 지정/수정
         cell.setOnClickListener {
-            if (pinned) {
-                Toast.makeText(this, "${d.format(dateFmt)} 📌 특정일 지정 — 울림", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
+            val dlg = TimePickerDialog(this, { _, h, m ->
+                if (pin != null && pin.dateOnly() && pin.dates.size == 1) {
+                    pin.hour = h; pin.minute = m; pin.enabled = true; save(pin)
+                } else {
+                    pin?.let { removePin(it, d, rerender = false) }
+                    Store.saveAlarms(this, Store.alarms(this) +
+                        Alarm(Store.nextId(this), h, m, daysMask = 0, dates = sortedSetOf(d)))
+                    AlarmScheduler.rescheduleAll(this); render()
+                }
+            }, pin?.hour ?: 7, pin?.minute ?: 0, true)
+            dlg.setTitle("📌 ${d.format(dateFmt)}")
+            if (pin != null) {
+                dlg.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "삭제") { _, _ -> removePin(pin, d) }
             }
-            if (info == null) return@setOnClickListener
-            val changeable = info.kind != SkipResolver.Kind.OTHER
-            if (changeable) {
+            dlg.show()
+        }
+
+        // 길게 누르기: 공휴일·휴가 칸 울림↔건너뜀
+        val info = rows.firstOrNull { it.kind != SkipResolver.Kind.OTHER && !it.rings }
+            ?: rows.firstOrNull { it.kind != SkipResolver.Kind.OTHER }
+        cell.setOnLongClickListener {
+            if (info == null) {
+                val why = other?.let { "${it.reason} · 참고(울림)" } ?: "바꿀 휴일·휴가가 없는 날이에요"
+                Toast.makeText(this, "${d.format(dateFmt)} $why", Toast.LENGTH_SHORT).show()
+            } else {
                 Store.toggleForce(this, d)
                 AlarmScheduler.rescheduleAll(this)
+                val state = if (info.rings) "🔕 건너뜀" else "🔔 울림"
+                Toast.makeText(this, "${d.format(dateFmt)} ${info.reason}\n→ $state", Toast.LENGTH_SHORT).show()
+                render()
             }
-            val state = when {
-                info.kind == SkipResolver.Kind.OTHER -> "참고(울림)"
-                info.rings -> "→ 건너뜀으로 바꿨어요"   // 방금 누른 결과가 아니라 직전 상태 기준
-                else -> "→ 울림으로 바꿨어요"
-            }
-            Toast.makeText(this, "${d.format(dateFmt)} ${info.reason}\n$state", Toast.LENGTH_SHORT).show()
-            if (changeable) render()
+            true
         }
         return cell
+    }
+
+    private fun removePin(a: Alarm, d: LocalDate, rerender: Boolean = true) {
+        a.dates.remove(d)
+        val list = Store.alarms(this).mapNotNull {
+            when {
+                it.id != a.id -> it
+                a.daysMask == 0 && a.dates.isEmpty() -> { AlarmScheduler.cancel(this, a.id); null }
+                else -> a
+            }
+        }
+        Store.saveAlarms(this, list)
+        AlarmScheduler.rescheduleAll(this)
+        if (rerender) render()
     }
 
     private fun alarmCard(a: Alarm): View {
@@ -254,27 +313,6 @@ class MainActivity : Activity() {
         }
         card.addView(days)
 
-        // 📌 특정일 지정
-        val pins = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0) }
-        pins.addView(chip("📌 ＋", BLUE, Color.WHITE) {
-            val t = LocalDate.now()
-            DatePickerDialog(this, { _, y, mo, day ->
-                a.dates.add(LocalDate.of(y, mo + 1, day)); save(a)
-            }, t.year, t.monthValue - 1, t.dayOfMonth).apply {
-                datePicker.minDate = System.currentTimeMillis() - 1000
-            }.show()
-        })
-        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val chips = LinearLayout(this)
-        a.dates.forEach { d ->
-            chips.addView(chip("${d.format(dateFmt)} ✕", C_WORK, INK) { a.dates.remove(d); save(a) })
-        }
-        scroll.addView(chips)
-        pins.addView(scroll)
-        card.addView(pins)
-        if (a.daysMask == 0 && a.dates.isNotEmpty()) {
-            card.addView(label("📌 지정한 날에만 울려요", 12f, MUTED).apply { setPadding(0, dp(6), 0, 0) })
-        }
         return card
     }
 
