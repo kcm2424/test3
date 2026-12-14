@@ -3,6 +3,7 @@ package com.example.morningcall
 import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
+import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -146,11 +148,11 @@ class MainActivity : Activity() {
             for (i in 0 until 7) {
                 val d = start.plusDays((w * 7 + i).toLong())
                 line.addView(dayCell(d, d == today, d < today, active.any { it.runsOn(d.dayOfWeek) },
-                    rows.filter { it.date == d }))
+                    active.any { it.pinned(d) }, rows.filter { it.date == d }))
             }
             card.addView(line)
         }
-        card.addView(label("⏰울림  🇰🇷휴일  🌴휴가  💼출근  💤쉬는 요일", 12f, MUTED).apply {
+        card.addView(label("⏰울림  📌특정일  🇰🇷휴일  🌴휴가  💼출근  💤쉼", 12f, MUTED).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0)
         })
         card.addView(label("🇰🇷·🌴·💼 칸을 누르면 울림 ↔ 건너뜀", 11f, MUTED).apply { gravity = Gravity.CENTER })
@@ -158,7 +160,8 @@ class MainActivity : Activity() {
     }
 
     private fun dayCell(
-        d: LocalDate, isToday: Boolean, past: Boolean, alarmDay: Boolean, rows: List<SkipResolver.Row>,
+        d: LocalDate, isToday: Boolean, past: Boolean, alarmDay: Boolean, pinned: Boolean,
+        rows: List<SkipResolver.Row>,
     ): View {
         val skip = rows.firstOrNull { !it.rings && it.kind == SkipResolver.Kind.VACATION }
             ?: rows.firstOrNull { !it.rings }
@@ -166,6 +169,7 @@ class MainActivity : Activity() {
         val other = rows.firstOrNull { it.kind == SkipResolver.Kind.OTHER }
 
         val (icon, bg) = when {
+            pinned -> "📌" to C_WORK          // 특정일 지정: 무조건 울림
             skip != null -> skip.flag to (if (skip.kind == SkipResolver.Kind.VACATION) C_VAC else C_HOLI)
             !alarmDay -> (other?.flag ?: "💤") to C_OFF
             forced != null -> "💼" to C_WORK
@@ -188,6 +192,10 @@ class MainActivity : Activity() {
 
         val info = rows.firstOrNull { it.kind != SkipResolver.Kind.OTHER && !it.rings } ?: rows.firstOrNull()
         cell.setOnClickListener {
+            if (pinned) {
+                Toast.makeText(this, "${d.format(dateFmt)} 📌 특정일 지정 — 울림", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             if (info == null) return@setOnClickListener
             val changeable = info.kind != SkipResolver.Kind.OTHER
             if (changeable) {
@@ -245,8 +253,40 @@ class MainActivity : Activity() {
             })
         }
         card.addView(days)
+
+        // 📌 특정일 지정
+        val pins = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0) }
+        pins.addView(chip("📌 ＋", BLUE, Color.WHITE) {
+            val t = LocalDate.now()
+            DatePickerDialog(this, { _, y, mo, day ->
+                a.dates.add(LocalDate.of(y, mo + 1, day)); save(a)
+            }, t.year, t.monthValue - 1, t.dayOfMonth).apply {
+                datePicker.minDate = System.currentTimeMillis() - 1000
+            }.show()
+        })
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val chips = LinearLayout(this)
+        a.dates.forEach { d ->
+            chips.addView(chip("${d.format(dateFmt)} ✕", C_WORK, INK) { a.dates.remove(d); save(a) })
+        }
+        scroll.addView(chips)
+        pins.addView(scroll)
+        card.addView(pins)
+        if (a.daysMask == 0 && a.dates.isNotEmpty()) {
+            card.addView(label("📌 지정한 날에만 울려요", 12f, MUTED).apply { setPadding(0, dp(6), 0, 0) })
+        }
         return card
     }
+
+    private fun chip(text: String, bg: Int, fg: Int, onClick: () -> Unit) =
+        label(text, 13f, fg, bold = true).apply {
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(bg) }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener { onClick() }
+        }
 
     private fun settingsCard(): View {
         val s = Store.settings(this)

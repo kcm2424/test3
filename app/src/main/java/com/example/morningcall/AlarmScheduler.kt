@@ -15,13 +15,14 @@ object AlarmScheduler {
     fun nextTrigger(c: Context, a: Alarm, now: ZonedDateTime = ZonedDateTime.now()): ZonedDateTime? {
         val zone = now.zone
         val today = now.toLocalDate()
-        val skips = SkipResolver.load(c, today, today.plusDays(61))
-        for (i in 0..61L) {
+        val skips = SkipResolver.load(c, today, today.plusDays(400))
+        for (i in 0..400L) {
             val d = today.plusDays(i)
-            if (!a.runsOn(d.dayOfWeek)) continue
+            val pinned = a.pinned(d)
+            if (!pinned && !a.runsOn(d.dayOfWeek)) continue
             val t = d.atTime(a.hour, a.minute).atZone(zone)
             if (!t.isAfter(now)) continue
-            if (skips.containsKey(d)) continue
+            if (!pinned && skips.containsKey(d)) continue
             return t
         }
         return null

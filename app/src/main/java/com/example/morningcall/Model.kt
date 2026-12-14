@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
+import java.time.LocalDate
 
 /** daysMask: bit0=월 … bit6=일 (DayOfWeek.value - 1) */
 data class Alarm(
@@ -12,18 +13,27 @@ data class Alarm(
     var minute: Int,
     var daysMask: Int = WEEKDAYS,
     var enabled: Boolean = true,
+    /** 특정일 지정: 이 날짜엔 요일·공휴일·휴가와 상관없이 반드시 울림 */
+    val dates: MutableSet<LocalDate> = sortedSetOf(),
 ) {
     fun runsOn(d: DayOfWeek): Boolean = (daysMask and (1 shl (d.value - 1))) != 0
+    fun pinned(d: LocalDate): Boolean = d in dates
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("hour", hour).put("minute", minute)
         .put("days", daysMask).put("enabled", enabled)
+        .put("dates", JSONArray().also { arr -> dates.forEach { arr.put(it.toString()) } })
 
     companion object {
         const val WEEKDAYS = 0b0011111
         fun fromJson(o: JSONObject) = Alarm(
             o.getInt("id"), o.getInt("hour"), o.getInt("minute"),
             o.optInt("days", WEEKDAYS), o.optBoolean("enabled", true),
+            o.optJSONArray("dates")?.let { arr ->
+                (0 until arr.length()).map { LocalDate.parse(arr.getString(it)) }
+                    .filter { !it.isBefore(LocalDate.now()) }   // 지난 날짜는 자동 정리
+                    .toSortedSet()
+            } ?: sortedSetOf(),
         )
     }
 }
