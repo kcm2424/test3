@@ -150,7 +150,7 @@ class MainActivity : Activity() {
             val line = LinearLayout(this)
             for (i in 0 until 7) {
                 val d = start.plusDays((w * 7 + i).toLong())
-                line.addView(dayCell(d, d == today, d < today, active.any { it.runsOn(d.dayOfWeek) },
+                line.addView(dayCell(d, d == today, d < today, active.any { it.weeklyOn(d) },
                     alarms.firstOrNull { it.pinned(d) }, rows.filter { it.date == d }))
             }
             card.addView(line)
@@ -158,7 +158,7 @@ class MainActivity : Activity() {
         card.addView(label("⏰울림  📌지정  🇰🇷휴일  🌴휴가  💼출근  💤쉼", 12f, MUTED).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0)
         })
-        card.addView(label("👆 누르기: 그날 알람 시간  ·  ✋ 길게: 울림↔건너뜀", 11f, MUTED).apply {
+        card.addView(label("👆 날짜를 누르면 그날 알람 확인·수정", 11f, MUTED).apply {
             gravity = Gravity.CENTER
         })
 
@@ -221,23 +221,8 @@ class MainActivity : Activity() {
         if (past) return cell
 
         // 누르기: 그날 알람 시간 지정/수정
-        cell.setOnClickListener {
-            val dlg = TimePickerDialog(this, { _, h, m ->
-                if (pin != null && pin.dateOnly() && pin.dates.size == 1) {
-                    pin.hour = h; pin.minute = m; pin.enabled = true; save(pin)
-                } else {
-                    pin?.let { removePin(it, d, rerender = false) }
-                    Store.saveAlarms(this, Store.alarms(this) +
-                        Alarm(Store.nextId(this), h, m, daysMask = 0, dates = sortedSetOf(d)))
-                    AlarmScheduler.rescheduleAll(this); render()
-                }
-            }, pin?.hour ?: 7, pin?.minute ?: 0, true)
-            dlg.setTitle("📌 ${d.format(dateFmt)}")
-            if (pin != null) {
-                dlg.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "삭제") { _, _ -> removePin(pin, d) }
-            }
-            dlg.show()
-        }
+        // 누르기: 그날 설정된 알람을 보여주고 수정
+        cell.setOnClickListener { dayDialog(d, rows) }
 
         // 길게 누르기: 공휴일·휴가 칸 울림↔건너뜀
         val info = rows.firstOrNull { it.kind != SkipResolver.Kind.OTHER && !it.rings }
@@ -256,6 +241,67 @@ class MainActivity : Activity() {
             true
         }
         return cell
+    }
+
+    /** 날짜 칸을 눌렀을 때: 그날 울리는 알람 목록 + 수정/끄기/추가 */
+    private fun dayDialog(d: LocalDate, rows: List<SkipResolver.Row>) {
+        val alarms = Store.alarms(this).filter { it.enabled }
+        val skipRow = rows.firstOrNull { !it.rings && it.kind != SkipResolver.Kind.OTHER }
+        val dayInfo = rows.firstOrNull { it.kind != SkipResolver.Kind.OTHER }
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+
+        alarms.filter { it.pinned(d) }.forEach { a ->
+            items += "📌 ${timeText(a.hour, a.minute)}  ·  시간 바꾸기" to {
+                pickTime(d, a.hour, a.minute) { h, m -> removePin(a, d, rerender = false); addPin(d, h, m) }
+            }
+            items += "🗑 ${timeText(a.hour, a.minute)} 삭제" to { removePin(a, d) }
+        }
+        alarms.filter { !it.dateOnly() && it.runsOn(d.dayOfWeek) }.forEach { a ->
+            val t = timeText(a.hour, a.minute)
+            when {
+                d in a.excluded -> items += "↩ ⏰ $t  ·  이 날 다시 켜기" to {
+                    a.excluded.remove(d); save(a)
+                }
+                skipRow != null && !alarms.any { it.pinned(d) } -> items += "🔕 ⏰ $t  ·  ${skipRow.flag} 쉬는 날이라 안 울림" to {
+                    Store.toggleForce(this, d); AlarmScheduler.rescheduleAll(this); render()
+                    Toast.makeText(this, "${d.format(dateFmt)} 🔔 울리게 바꿨어요", Toast.LENGTH_SHORT).show()
+                }
+                else -> {
+                    items += "⏰ $t  ·  이 날만 시간 바꾸기" to {
+                        pickTime(d, a.hour, a.minute) { h, m ->
+                            a.excluded.add(d); Store.saveAlarms(this, Store.alarms(this).map { if (it.id == a.id) a else it })
+                            addPin(d, h, m)
+                        }
+                    }
+                    items += "🔕 ⏰ $t  ·  이 날만 끄기" to { a.excluded.add(d); save(a) }
+                }
+            }
+        }
+        if (dayInfo != null && !(skipRow != null && alarms.any { !it.dateOnly() && it.weeklyOn(d) })) {
+            items += (if (dayInfo.rings) "🔕 ${dayInfo.flag} 쉬는 날로 되돌리기" else "🔔 ${dayInfo.flag} 그래도 울리기") to {
+                Store.toggleForce(this, d); AlarmScheduler.rescheduleAll(this); render()
+            }
+        }
+        items += "➕ 이 날 알람 추가" to { pickTime(d, 7, 0) { h, m -> addPin(d, h, m) } }
+
+        val title = "${d.format(dateFmt)}" + (dayInfo?.let { "\n${it.flag} ${it.reason}" } ?: "")
+        android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun pickTime(d: LocalDate, h: Int, m: Int, onSet: (Int, Int) -> Unit) {
+        TimePickerDialog(this, { _, hh, mm -> onSet(hh, mm) }, h, m, true).apply {
+            setTitle("📌 ${d.format(dateFmt)}")
+        }.show()
+    }
+
+    private fun addPin(d: LocalDate, h: Int, m: Int) {
+        Store.saveAlarms(this, Store.alarms(this) +
+            Alarm(Store.nextId(this), h, m, daysMask = 0, dates = sortedSetOf(d)))
+        AlarmScheduler.rescheduleAll(this); render()
     }
 
     private fun removePin(a: Alarm, d: LocalDate, rerender: Boolean = true) {

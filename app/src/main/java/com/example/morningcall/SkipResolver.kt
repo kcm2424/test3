@@ -87,13 +87,14 @@ object SkipResolver {
                     (name.contains("휴일") || name.contains("holiday"))
                 if (!(byId || byName)) continue
 
-                val kr = owner.startsWith("ko.south_korea") || name.contains("대한민국") ||
-                    name.contains("south korea") || name.contains("한국")
                 val jp = owner.startsWith("ja.japanese") || name.contains("일본") || name.contains("japan")
+                // 삼성 캘린더의 '공휴일'처럼 나라 이름 없는 한국어 휴일 캘린더도 한국으로 봄
+                val kr = !jp && (owner.startsWith("ko.south_korea") || name.contains("대한민국") ||
+                    name.contains("south korea") || name.contains("한국") || name.trim() == "공휴일")
+                if (!kr && !jp) continue   // 한국·일본 외 나라는 사용하지 않음
                 val (group, flag, display) = when {
                     kr -> Triple("KR", "🇰🇷", "대한민국 공휴일")
-                    jp -> Triple("JP", "🇯🇵", "일본 공휴일")
-                    else -> Triple(owner.ifEmpty { "id:${it.getLong(0)}" }, "📅", rawName)
+                    else -> Triple("JP", "🇯🇵", "일본 공휴일")
                 }
                 out.add(HolCal(it.getLong(0), group, display, flag, Store.holidayOn(c, group, kr)))
             }

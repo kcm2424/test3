@@ -15,14 +15,19 @@ data class Alarm(
     var enabled: Boolean = true,
     /** 특정일 지정: 이 날짜엔 요일·공휴일·휴가와 상관없이 반드시 울림 */
     val dates: MutableSet<LocalDate> = sortedSetOf(),
+    /** 매주 반복이지만 이 날만 끈 날짜 */
+    val excluded: MutableSet<LocalDate> = sortedSetOf(),
 ) {
     fun runsOn(d: DayOfWeek): Boolean = (daysMask and (1 shl (d.value - 1))) != 0
     fun pinned(d: LocalDate): Boolean = d in dates
+    /** 매주 반복으로 이 날 울릴 차례인지 (휴일 판단 전) */
+    fun weeklyOn(d: LocalDate): Boolean = runsOn(d.dayOfWeek) && d !in excluded
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("hour", hour).put("minute", minute)
         .put("days", daysMask).put("enabled", enabled)
         .put("dates", JSONArray().also { arr -> dates.forEach { arr.put(it.toString()) } })
+        .put("excluded", JSONArray().also { arr -> excluded.forEach { arr.put(it.toString()) } })
 
     companion object {
         const val WEEKDAYS = 0b0011111
@@ -34,7 +39,13 @@ data class Alarm(
                     .filter { !it.isBefore(LocalDate.now()) }   // 지난 날짜는 자동 정리
                     .toSortedSet()
             } ?: sortedSetOf(),
+            parseDates(o.optJSONArray("excluded")),
         )
+
+        private fun parseDates(arr: JSONArray?) = arr?.let {
+            (0 until it.length()).map { i -> LocalDate.parse(it.getString(i)) }
+                .filter { d -> !d.isBefore(LocalDate.now()) }.toSortedSet()
+        } ?: sortedSetOf()
     }
 }
 

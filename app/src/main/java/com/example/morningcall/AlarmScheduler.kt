@@ -19,7 +19,7 @@ object AlarmScheduler {
         for (i in 0..400L) {
             val d = today.plusDays(i)
             val pinned = a.pinned(d)
-            if (!pinned && !a.runsOn(d.dayOfWeek)) continue
+            if (!pinned && !a.weeklyOn(d)) continue
             val t = d.atTime(a.hour, a.minute).atZone(zone)
             if (!t.isAfter(now)) continue
             if (!pinned && skips.containsKey(d)) continue
