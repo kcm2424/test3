@@ -22,7 +22,7 @@ object AlarmScheduler {
             if (!pinned && !a.weeklyOn(d)) continue
             val t = d.atTime(a.hour, a.minute).atZone(zone)
             if (!t.isAfter(now)) continue
-            if (!pinned && skips.containsKey(d)) continue
+            if (!pinned && !a.alwaysRing && skips.containsKey(d)) continue
             return t
         }
         return null

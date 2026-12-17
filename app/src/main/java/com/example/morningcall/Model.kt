@@ -17,6 +17,8 @@ data class Alarm(
     val dates: MutableSet<LocalDate> = sortedSetOf(),
     /** 매주 반복이지만 이 날만 끈 날짜 */
     val excluded: MutableSet<LocalDate> = sortedSetOf(),
+    /** 🌙 쉬는 날(공휴일·휴가)에도 울림 */
+    var alwaysRing: Boolean = false,
 ) {
     fun runsOn(d: DayOfWeek): Boolean = (daysMask and (1 shl (d.value - 1))) != 0
     fun pinned(d: LocalDate): Boolean = d in dates
@@ -27,6 +29,7 @@ data class Alarm(
         .put("id", id).put("hour", hour).put("minute", minute)
         .put("days", daysMask).put("enabled", enabled)
         .put("dates", JSONArray().also { arr -> dates.forEach { arr.put(it.toString()) } })
+        .put("always", alwaysRing)
         .put("excluded", JSONArray().also { arr -> excluded.forEach { arr.put(it.toString()) } })
 
     companion object {
@@ -40,6 +43,8 @@ data class Alarm(
                     .toSortedSet()
             } ?: sortedSetOf(),
             parseDates(o.optJSONArray("excluded")),
+            // 저녁(18시 이후) 알람은 기본으로 쉬는 날에도 울림
+            o.optBoolean("always", o.getInt("hour") >= 18),
         )
 
         private fun parseDates(arr: JSONArray?) = arr?.let {

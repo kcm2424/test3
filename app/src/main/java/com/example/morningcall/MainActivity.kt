@@ -112,7 +112,8 @@ class MainActivity : Activity() {
         alarms.filter { !it.dateOnly() }.forEach { root.addView(alarmCard(it)) }
         root.addView(pill("＋  ⏰  매주 반복 알람 추가", BLUE) {
             TimePickerDialog(this, { _, h, m ->
-                Store.saveAlarms(this, Store.alarms(this) + Alarm(Store.nextId(this), h, m))
+                Store.saveAlarms(this, Store.alarms(this) +
+                    Alarm(Store.nextId(this), h, m, alwaysRing = h >= 18))
                 AlarmScheduler.rescheduleAll(this); render()
             }, 7, 0, true).show()
         }.also { (it.layoutParams as LinearLayout.LayoutParams).topMargin = dp(10) })
@@ -266,27 +267,29 @@ class MainActivity : Activity() {
                 d in a.excluded -> items += "↩ ⏰ $t  ·  이 날 다시 켜기" to {
                     a.excluded.remove(d); save(a)
                 }
-                skipRow != null && !alarms.any { it.pinned(d) } -> items += "🔕 ⏰ $t  ·  ${skipRow.flag} 쉬는 날이라 안 울림" to {
+                skipRow != null && !a.alwaysRing && !alarms.any { it.pinned(d) } -> items += "🔕 ⏰ $t  ·  ${skipRow.flag} 쉬는 날이라 안 울림" to {
                     Store.toggleForce(this, d); AlarmScheduler.rescheduleAll(this); render()
                     Toast.makeText(this, "${d.format(dateFmt)} 🔔 울리게 바꿨어요", Toast.LENGTH_SHORT).show()
                 }
                 else -> {
-                    items += "⏰ $t  ·  이 날만 시간 바꾸기" to {
+                    val mark = if (a.alwaysRing) "🌙" else "⏰"
+                    items += "$mark $t  ·  이 날만 시간 바꾸기" to {
                         pickTime(d, a.hour, a.minute) { h, m ->
                             a.excluded.add(d); Store.saveAlarms(this, Store.alarms(this).map { if (it.id == a.id) a else it })
                             addPin(d, h, m)
                         }
                     }
-                    items += "🔕 ⏰ $t  ·  이 날만 끄기" to { a.excluded.add(d); save(a) }
+                    items += "🔕 $mark $t  ·  이 날만 끄기" to { a.excluded.add(d); save(a) }
                 }
             }
         }
-        if (dayInfo != null && !(skipRow != null && alarms.any { !it.dateOnly() && it.weeklyOn(d) })) {
+        if (dayInfo != null && !(skipRow != null && alarms.any { !it.dateOnly() && !it.alwaysRing && it.weeklyOn(d) })) {
             items += (if (dayInfo.rings) "🔕 ${dayInfo.flag} 쉬는 날로 되돌리기" else "🔔 ${dayInfo.flag} 그래도 울리기") to {
                 Store.toggleForce(this, d); AlarmScheduler.rescheduleAll(this); render()
             }
         }
-        items += "➕ 이 날 알람 추가" to { pickTime(d, 7, 0) { h, m -> addPin(d, h, m) } }
+        items += "➕ 이 날 알람 추가" to { val base = alarms.filter { !it.dateOnly() && it.hour < 12 }.minByOrNull { it.hour * 60 + it.minute }
+            pickTime(d, base?.hour ?: 6, base?.minute ?: 0) { h, m -> addPin(d, h, m) } }
 
         val title = "${d.format(dateFmt)}" + (dayInfo?.let { "\n${it.flag} ${it.reason}" } ?: "")
         android.app.AlertDialog.Builder(this)
@@ -363,6 +366,12 @@ class MainActivity : Activity() {
         }
         card.addView(days)
 
+        val restRow = LinearLayout(this).apply { setPadding(0, dp(10), 0, 0) }
+        restRow.addView(chip(
+            if (a.alwaysRing) "🌙 쉬는 날에도 울림" else "☀️ 쉬는 날엔 안 울림",
+            if (a.alwaysRing) Color.parseColor("#E0E7FF") else C_RING, INK,
+        ) { a.alwaysRing = !a.alwaysRing; save(a) })
+        card.addView(restRow)
         return card
     }
 

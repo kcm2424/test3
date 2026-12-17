@@ -43,7 +43,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val alarm = Store.alarms(c).firstOrNull { it.id == id }
         if (alarm == null || !alarm.enabled) return
 
-        if (!snooze && !alarm.pinned(LocalDate.now())) {
+        if (!snooze && !alarm.alwaysRing && !alarm.pinned(LocalDate.now())) {
             // 예약 이후 캘린더가 바뀌었을 수 있으므로 울리기 직전에 다시 확인
             val today = LocalDate.now()
             val reason = SkipResolver.load(c, today, today)[today]
