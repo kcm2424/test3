@@ -121,6 +121,19 @@ object Store {
         sp.edit().putStringSet("hol_on", onSet).putStringSet("hol_off", offSet).apply()
     }
 
+    /** 알람 소리: 빈 값이면 내장 '잔잔한 차임' */
+    fun soundUri(c: Context): String = p(c).getString("sound_uri", "")!!
+    fun setSoundUri(c: Context, v: String) = p(c).edit().putString("sound_uri", v).apply()
+    /** 처음엔 작게 시작해 1분에 걸쳐 커지기 */
+    fun fadeIn(c: Context): Boolean = p(c).getBoolean("fade_in", true)
+    fun setFadeIn(c: Context, v: Boolean) = p(c).edit().putBoolean("fade_in", v).apply()
+
+    fun builtInSound(c: Context): android.net.Uri =
+        android.net.Uri.parse("android.resource://${c.packageName}/${R.raw.gentle_chime}")
+
+    fun resolvedSound(c: Context): android.net.Uri =
+        soundUri(c).takeIf { it.isNotEmpty() }?.let { android.net.Uri.parse(it) } ?: builtInSound(c)
+
     fun setHolidays(c: Context, v: Boolean) = p(c).edit().putBoolean("skip_holidays", v).apply()
     fun setVacation(c: Context, v: Boolean) = p(c).edit().putBoolean("skip_vacation", v).apply()
     fun setKeywords(c: Context, raw: String) = p(c).edit().putString("keywords", raw).apply()

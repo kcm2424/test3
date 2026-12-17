@@ -8,7 +8,6 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.MediaPlayer
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -69,8 +68,7 @@ class AlarmService : Service() {
         }
 
         try {
-            val uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            val fade = Store.fadeIn(this)
             player = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -78,18 +76,40 @@ class AlarmService : Service() {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build(),
                 )
-                setDataSource(this@AlarmService, uri)
+                try {
+                    setDataSource(this@AlarmService, Store.resolvedSound(this@AlarmService))
+                } catch (e: Exception) {
+                    reset()   // 고른 소리를 못 읽으면 내장 차임으로
+                    setAudioAttributes(
+                        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+                    )
+                    setDataSource(this@AlarmService, Store.builtInSound(this@AlarmService))
+                }
                 isLooping = true
                 prepare()
+                if (fade) setVolume(0.05f, 0.05f)
                 start()
             }
+            if (fade) fadeStep(0)
         } catch (e: Exception) { /* 소리 실패 시에도 진동/화면은 유지 */ }
 
-        @Suppress("DEPRECATION")
-        (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
-            .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0))
+        // 점점 커지기 모드에선 진동도 30초 뒤에 시작
+        handler.postDelayed({
+            @Suppress("DEPRECATION")
+            (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
+                .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 1500), 0))
+        }, if (Store.fadeIn(this)) 30_000L else 0L)
 
         handler.postDelayed({ stopRinging() }, AUTO_STOP_MS)
+    }
+
+    /** 60초에 걸쳐 5% → 100% */
+    private fun fadeStep(sec: Int) {
+        val p = player ?: return
+        val v = (0.05f + 0.95f * (sec / 60f)).coerceAtMost(1f)
+        try { p.setVolume(v, v) } catch (_: Exception) { return }
+        if (sec < 60) handler.postDelayed({ fadeStep(sec + 2) }, 2_000L)
     }
 
     private fun action(title: String, act: String): Notification.Action {

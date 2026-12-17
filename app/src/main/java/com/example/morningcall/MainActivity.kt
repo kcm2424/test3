@@ -8,6 +8,9 @@ import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -46,6 +49,7 @@ class MainActivity : Activity() {
         val C_HOLI = Color.parseColor("#FECACA")
         val C_VAC = Color.parseColor("#FDE68A")
         val C_OFF = Color.parseColor("#E5E7EB")
+        const val REQ_SOUND = 7
     }
 
     override fun onCreate(b: Bundle?) {
@@ -393,6 +397,26 @@ class MainActivity : Activity() {
             }
         }
 
+        // 🔔 소리
+        card.addView(label("🔔 알람 소리", 12f, MUTED).apply { setPadding(0, dp(14), 0, dp(4)) })
+        val soundRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        soundRow.addView(label("🎵 ${soundName()}", 16f).apply { weighted() })
+        soundRow.addView(chip(if (preview != null) "⏹" else "▶", C_OFF, INK) { togglePreview() })
+        card.addView(soundRow)
+        val pickRow = LinearLayout(this)
+        pickRow.addView(chip("🎐 잔잔한 차임", if (Store.soundUri(this).isEmpty()) C_WORK else C_OFF, INK) {
+            stopPreview(); Store.setSoundUri(this, ""); render()
+        })
+        pickRow.addView(chip("📱 폰 소리에서 고르기", C_OFF, INK) {
+            stopPreview()
+            startActivityForResult(Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Store.resolvedSound(this)), REQ_SOUND)
+        })
+        card.addView(pickRow)
+        card.addView(switchRow("🌅  점점 커지게 (1분)", Store.fadeIn(this)) { Store.setFadeIn(this, it) })
+
         card.addView(label(if (advancedOpen) "⚙️ 고급 설정 ▲" else "⚙️ 고급 설정 ▼", 14f, BLUE).apply {
             setPadding(0, dp(14), 0, dp(4))
             setOnClickListener { advancedOpen = !advancedOpen; render() }
@@ -411,6 +435,51 @@ class MainActivity : Activity() {
             })
         }
         return card
+    }
+
+    // ───────────────────────── 소리 ─────────────────────────
+
+    private var preview: MediaPlayer? = null
+
+    private fun soundName(): String {
+        if (Store.soundUri(this).isEmpty()) return "잔잔한 차임 (기본)"
+        return try {
+            RingtoneManager.getRingtone(this, Store.resolvedSound(this))?.getTitle(this) ?: "폰 알람 소리"
+        } catch (e: Exception) { "폰 알람 소리" }
+    }
+
+    private fun togglePreview() {
+        if (preview != null) { stopPreview(); render(); return }
+        try {
+            preview = MediaPlayer().apply {
+                setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                setDataSource(this@MainActivity, Store.resolvedSound(this@MainActivity))
+                prepare(); setVolume(0.5f, 0.5f); start()
+                setOnCompletionListener { stopPreview(); render() }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "소리를 재생할 수 없어요", Toast.LENGTH_SHORT).show()
+        }
+        render()
+    }
+
+    private fun stopPreview() {
+        preview?.run { try { stop() } catch (_: Exception) {}; release() }
+        preview = null
+    }
+
+    override fun onPause() { stopPreview(); super.onPause() }
+
+    @Deprecated("framework Activity API")
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        if (req == REQ_SOUND && res == RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val uri: Uri? = data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            if (uri != null) Store.setSoundUri(this, uri.toString())
+            render()
+        }
     }
 
     // ───────────────────────── 헬퍼 ─────────────────────────
